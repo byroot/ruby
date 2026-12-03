@@ -317,7 +317,18 @@ typedef struct rb_iseq_location_struct {
     VALUE label;        /* String */
     int first_lineno;
     int node_id;
-    rb_code_location_t code_location;
+    /* Read with rb_iseq_body_code_location(). Lines are offsets from first_lineno,
+     * biased by one with the columns so that -1 fits. When a value doesn't fit,
+     * the body's code_location_wide is set and `wide` holds the full location. */
+    union {
+        struct {
+            int16_t beg_lineno_delta;
+            uint16_t end_lineno_delta;
+            uint16_t beg_column;
+            uint16_t end_column;
+        } packed;
+        rb_code_location_t *wide;
+    } code_location;
 } rb_iseq_location_t;
 
 #define PATHOBJ_PATH     0
@@ -608,6 +619,7 @@ struct rb_iseq_constant_body {
     bool prism : 1; // ISEQ was generated from prism compiler
     bool no_realpath : 1; // location.pathobj names no real file (ex: during eval)
     bool insns_info_packed : 1; // lines and events are in iseq_encoded, see VM_INSN_INLINE_INFO
+    bool code_location_wide : 1; // location.code_location.wide is used, see rb_iseq_location_t
 
     union {
         iseq_bits_t * list; /* Find references for GC */
@@ -647,6 +659,21 @@ struct rb_iseq_constant_body {
 // so going just 1B over 256 would increase memory usage by 64B per iseq.
 STATIC_ASSERT(sizeof_iseq_constant_body, sizeof(struct rb_iseq_constant_body) <= 256);
 #endif
+
+static inline rb_code_location_t
+rb_iseq_body_code_location(const struct rb_iseq_constant_body *body)
+{
+    if (body->code_location_wide) {
+        return *body->location.code_location.wide;
+    }
+
+    rb_code_location_t loc;
+    loc.beg_pos.lineno = body->location.first_lineno + body->location.code_location.packed.beg_lineno_delta;
+    loc.beg_pos.column = (int)body->location.code_location.packed.beg_column - 1;
+    loc.end_pos.lineno = loc.beg_pos.lineno + (int)body->location.code_location.packed.end_lineno_delta - 1;
+    loc.end_pos.column = (int)body->location.code_location.packed.end_column - 1;
+    return loc;
+}
 
 static inline int
 rb_iseq_param_rest_start(const struct rb_iseq_constant_body *body)

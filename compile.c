@@ -938,7 +938,7 @@ rb_iseq_compile_node(rb_iseq_t *iseq, const NODE *node)
                 CHECK(COMPILE(ret, "block body", RNODE_SCOPE(node)->nd_body));
                 ADD_LABEL(ret, end);
                 ADD_TRACE(ret, RUBY_EVENT_B_RETURN);
-                ISEQ_COMPILE_DATA(iseq)->last_line = ISEQ_BODY(iseq)->location.code_location.end_pos.lineno;
+                ISEQ_COMPILE_DATA(iseq)->last_line = rb_iseq_body_code_location(ISEQ_BODY(iseq)).end_pos.lineno;
 
                 /* wide range catch handler must put at last */
                 ADD_CATCH_ENTRY(CATCH_TYPE_REDO, start, end, NULL, start);
@@ -14169,10 +14169,11 @@ ibf_dump_iseq_each(struct ibf_dump *dump, const rb_iseq_t *iseq)
     ibf_dump_write_small_value(dump, location_label_index);
     ibf_dump_write_small_value(dump, body->location.first_lineno);
     ibf_dump_write_small_value(dump, body->location.node_id);
-    ibf_dump_write_small_value(dump, body->location.code_location.beg_pos.lineno);
-    ibf_dump_write_small_value(dump, body->location.code_location.beg_pos.column);
-    ibf_dump_write_small_value(dump, body->location.code_location.end_pos.lineno);
-    ibf_dump_write_small_value(dump, body->location.code_location.end_pos.column);
+    const rb_code_location_t code_location = rb_iseq_body_code_location(body);
+    ibf_dump_write_small_value(dump, code_location.beg_pos.lineno);
+    ibf_dump_write_small_value(dump, code_location.beg_pos.column);
+    ibf_dump_write_small_value(dump, code_location.end_pos.lineno);
+    ibf_dump_write_small_value(dump, code_location.end_pos.column);
     ibf_dump_write_small_value(dump, IBF_BODY_OFFSET(insns_info_body_offset));
     ibf_dump_write_small_value(dump, IBF_BODY_OFFSET(local_table_offset));
     ibf_dump_write_small_value(dump, IBF_BODY_OFFSET(lvar_states_offset));
@@ -14393,10 +14394,10 @@ ibf_load_iseq_each(struct ibf_load *load, rb_iseq_t *iseq, ibf_offset_t offset)
     load_body->location.first_lineno = location_first_lineno;
     load_body->location.node_id = location_node_id;
     load_body->source_hash = ((uint64_t)load->header->source_hash_hi << 32) | load->header->source_hash_lo;
-    load_body->location.code_location.beg_pos.lineno = location_code_location_beg_pos_lineno;
-    load_body->location.code_location.beg_pos.column = location_code_location_beg_pos_column;
-    load_body->location.code_location.end_pos.lineno = location_code_location_end_pos_lineno;
-    load_body->location.code_location.end_pos.column = location_code_location_end_pos_column;
+    rb_iseq_code_location_set(iseq, &(rb_code_location_t){
+        {location_code_location_beg_pos_lineno, location_code_location_beg_pos_column},
+        {location_code_location_end_pos_lineno, location_code_location_end_pos_column},
+    });
     load_body->builtin_attrs = builtin_attrs;
     load_body->prism = prism;
 

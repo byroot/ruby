@@ -127,6 +127,20 @@ class TestISeq < Test::Unit::TestCase
     assert_equal iseq.to_a, ISeq.load_from_binary(iseq.to_binary).to_a
   end
 
+  def test_code_location_beyond_16_bits
+    src = "def m\n#{"\n" * 70_000}end\n#{" " * 70_000}def n; end\n"
+    top = compile(src, 1)
+    locations = ->(iseq) do
+      children = []
+      iseq.each_child { children << _1 }
+      children.to_h { [_1.label, _1.to_a[4][:code_location]] }
+    end
+
+    expected = {"m" => [1, 0, 70_002, 3], "n" => [70_003, 70_000, 70_003, 70_010]}
+    assert_equal expected, locations.(top)
+    assert_equal expected, locations.(ISeq.load_from_binary(top.to_binary))
+  end
+
   def test_unsupported_type
     ary = compile("p").to_a
     ary[9] = :foobar

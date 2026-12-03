@@ -246,6 +246,7 @@ rb_iseq_free(const rb_iseq_t *iseq)
 
         compile_data_free(ISEQ_COMPILE_DATA(iseq));
         if (body->outer_variables) rb_id_table_free(body->outer_variables);
+        if (body->code_location_wide) SIZED_FREE(body->location.code_location.wide);
         SIZED_FREE(body);
     }
 
@@ -621,6 +622,7 @@ rb_iseq_memsize(const rb_iseq_t *iseq)
         size += param_keyword_size(body->param.keyword);
 
         if (body->outer_variables) size += rb_id_table_memsize(body->outer_variables);
+        if (body->code_location_wide) size += sizeof(rb_code_location_t);
 
         /* body->is_entries */
         size += ISEQ_IS_SIZE(body) * sizeof(union iseq_inline_storage_entry);
@@ -718,6 +720,41 @@ rb_iseq_alloc_with_dummy_path(VALUE fname)
     return dummy_iseq;
 }
 
+static bool
+code_location_biased_u16_p(long v)
+{
+    return v >= -1 && v < UINT16_MAX;
+}
+
+void
+rb_iseq_code_location_set(const rb_iseq_t *iseq, const rb_code_location_t *loc)
+{
+    struct rb_iseq_constant_body *body = ISEQ_BODY(iseq);
+    long beg_lineno_delta = (long)loc->beg_pos.lineno - body->location.first_lineno;
+    long end_lineno_delta = (long)loc->end_pos.lineno - loc->beg_pos.lineno;
+
+    if (body->code_location_wide) {
+        SIZED_FREE(body->location.code_location.wide);
+        body->code_location_wide = false;
+    }
+
+    if (beg_lineno_delta >= INT16_MIN && beg_lineno_delta <= INT16_MAX &&
+        code_location_biased_u16_p(end_lineno_delta) &&
+        code_location_biased_u16_p(loc->beg_pos.column) &&
+        code_location_biased_u16_p(loc->end_pos.column)) {
+        body->location.code_location.packed.beg_lineno_delta = (int16_t)beg_lineno_delta;
+        body->location.code_location.packed.end_lineno_delta = (uint16_t)(end_lineno_delta + 1);
+        body->location.code_location.packed.beg_column = (uint16_t)(loc->beg_pos.column + 1);
+        body->location.code_location.packed.end_column = (uint16_t)(loc->end_pos.column + 1);
+    }
+    else {
+        rb_code_location_t *wide = ALLOC(rb_code_location_t);
+        *wide = *loc;
+        body->location.code_location.wide = wide;
+        body->code_location_wide = true;
+    }
+}
+
 static rb_iseq_location_t *
 iseq_location_setup(rb_iseq_t *iseq, VALUE name, VALUE path, VALUE realpath, int first_lineno, const rb_code_location_t *code_location, const int node_id)
 {
@@ -733,13 +770,11 @@ iseq_location_setup(rb_iseq_t *iseq, VALUE name, VALUE path, VALUE realpath, int
 
     if (code_location) {
         loc->node_id = node_id;
-        loc->code_location = *code_location;
+        rb_iseq_code_location_set(iseq, code_location);
     }
     else {
-        loc->code_location.beg_pos.lineno = 0;
-        loc->code_location.beg_pos.column = 0;
-        loc->code_location.end_pos.lineno = -1;
-        loc->code_location.end_pos.column = -1;
+        rb_code_location_t none = {{0, 0}, {-1, -1}};
+        rb_iseq_code_location_set(iseq, &none);
     }
 
     return loc;
@@ -1748,7 +1783,7 @@ rb_iseq_method_name(const rb_iseq_t *iseq)
 void
 rb_iseq_code_location(const rb_iseq_t *iseq, int *beg_pos_lineno, int *beg_pos_column, int *end_pos_lineno, int *end_pos_column)
 {
-    const rb_code_location_t *loc = &ISEQ_BODY(iseq)->location.code_location;
+    const rb_code_location_t code_location = rb_iseq_body_code_location(ISEQ_BODY(iseq)), *loc = &code_location;
     if (beg_pos_lineno) *beg_pos_lineno = loc->beg_pos.lineno;
     if (beg_pos_column) *beg_pos_column = loc->beg_pos.column;
     if (end_pos_lineno) *end_pos_lineno = loc->end_pos.lineno;
@@ -3029,7 +3064,7 @@ iseq_inspect(const rb_iseq_t *iseq)
         return rb_sprintf("#<ISeq: uninitialized>");
     }
     else {
-        const rb_code_location_t *loc = &body->location.code_location;
+        const rb_code_location_t code_location = rb_iseq_body_code_location(body), *loc = &code_location;
         return rb_sprintf("#<ISeq:%"PRIsVALUE"@%"PRIsVALUE":%d (%d,%d)-(%d,%d)>",
                           body->location.label, rb_iseq_path(iseq),
                           loc->beg_pos.lineno,
@@ -3890,12 +3925,13 @@ iseq_data_to_ary(const rb_iseq_t *iseq)
     rb_hash_aset(misc, ID2SYM(rb_intern("stack_max")), INT2FIX(iseq_body->stack_max));
     rb_hash_aset(misc, ID2SYM(rb_intern("node_id")), INT2FIX(iseq_body->location.node_id));
     rb_hash_aset(misc, ID2SYM(rb_intern("source_hash")), iseq_body->source_hash ? ULL2NUM(iseq_body->source_hash) : Qnil);
+    rb_code_location_t code_location = rb_iseq_body_code_location(iseq_body);
     rb_hash_aset(misc, ID2SYM(rb_intern("code_location")),
             rb_ary_new_from_args(4,
-                INT2NUM(iseq_body->location.code_location.beg_pos.lineno),
-                INT2NUM(iseq_body->location.code_location.beg_pos.column),
-                INT2NUM(iseq_body->location.code_location.end_pos.lineno),
-                INT2NUM(iseq_body->location.code_location.end_pos.column)));
+                INT2NUM(code_location.beg_pos.lineno),
+                INT2NUM(code_location.beg_pos.column),
+                INT2NUM(code_location.end_pos.lineno),
+                INT2NUM(code_location.end_pos.column)));
     rb_hash_aset(misc, ID2SYM(rb_intern("node_ids")), node_ids);
     rb_hash_aset(misc, ID2SYM(rb_intern("parser")), iseq_body->prism ? ID2SYM(rb_intern("prism")) : ID2SYM(rb_intern("parse.y")));
 
