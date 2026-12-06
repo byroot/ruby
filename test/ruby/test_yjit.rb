@@ -492,6 +492,15 @@ class TestYJIT < Test::Unit::TestCase
     RUBY
   end
 
+  def test_send_kw_with_missing_optional
+    assert_compiles(<<~RUBY, result: [[1, :b, :c, :k, 9], [1, 2, :c, 8, :j], [1, :b, :c, 0, 7], [:b, 1, {z: 2}]])
+      def opts_kw(a, b = :b, c = :c, k: :k, j: :j) = [a, b, c, k, j]
+      def opt_kwrest(b = :b, k:, **rest) = [b, k, rest]
+
+      [opts_kw(1, j: 9), opts_kw(1, 2, k: 8), opts_kw(1, j: 7, k: 0), opt_kwrest(z: 2, k: 1)]
+    RUBY
+  end
+
   def test_opt_length_in_method
     assert_compiles(<<~RUBY, insns: %i[opt_length], result: 5)
       def foo(str)

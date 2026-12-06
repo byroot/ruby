@@ -7667,7 +7667,8 @@ fn gen_send_iseq(
     if !forwarding {
         exit_if_wrong_number_arguments(jit, asm, arg_setup_block, opts_filled, flags, opt_num, iseq_has_rest)?;
     }
-    exit_if_doing_kw_and_opts_missing(jit, asm, doing_kw_call, opts_missing)?;
+    let shift_kw_for_opts = !(iseq_has_rest || block_arg || kw_splat || arg_setup_block || forwarding);
+    exit_if_doing_kw_and_opts_missing(jit, asm, doing_kw_call && !shift_kw_for_opts, opts_missing)?;
     exit_if_has_rest_and_optional_and_block(jit, asm, iseq_has_rest, opt_num, iseq, block_arg)?;
     if forwarding && flags & VM_CALL_OPT_SEND != 0 {
         gen_counter_incr(jit, asm, Counter::send_iseq_send_forwarding);
@@ -8156,6 +8157,20 @@ fn gen_send_iseq(
 
     // Keyword argument passing
     if doing_kw_call {
+        if opts_missing > 0 {
+            asm_comment!(asm, "make room for missing optional args");
+            for _ in 0..opts_missing {
+                asm.stack_push(Type::Unknown);
+                argc += 1;
+            }
+            for kw_idx in 0..kw_arg_num {
+                let src = asm.stack_opnd(kw_idx + opts_missing);
+                let dst = asm.stack_opnd(kw_idx);
+                let mapping = asm.ctx.get_opnd_mapping(src.into());
+                asm.mov(dst, src);
+                asm.ctx.set_opnd_mapping(dst.into(), mapping);
+            }
+        }
         argc = gen_iseq_kw_call(jit, asm, kw_arg, iseq, argc, has_kwrest);
     }
 
