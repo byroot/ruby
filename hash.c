@@ -1630,6 +1630,16 @@ rb_hash_alloc_capa(VALUE klass, rb_len_t capa)
 }
 
 VALUE
+rb_hash_alloc_estimate_capa(VALUE klass, VALUE capacity)
+{
+    rb_len_t capa = 0;
+    if (FIXNUM_P(capacity)) {
+        capa = NUM2LEN(capacity);
+    }
+    return hash_alloc_capa(klass, capa);
+}
+
+VALUE
 rb_hash_alloc_copy(VALUE klass, VALUE src)
 {
     return hash_alloc_capa(klass, RHASH_SIZE(src));

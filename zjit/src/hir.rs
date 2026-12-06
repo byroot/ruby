@@ -1101,11 +1101,15 @@ pub enum Insn {
     /// This can:
     /// * raise an exception if `val` is not a class
     /// * run arbitrary code if `val` is a class with a custom allocator
-    ObjectAlloc { val: InsnId, state: InsnId },
+    /// `cd` is the call to `new` this allocation is for.
+    ObjectAlloc { val: InsnId, cd: *const rb_call_data, state: InsnId },
     /// Allocate an instance of the `val` class without calling `#initialize` on it.
     /// This requires that `class` has the default allocator (for example via `IsMethodCfunc`).
     /// This won't raise or run arbitrary code because `class` has the default allocator.
     ObjectAllocClass { class: VALUE, state: InsnId },
+    /// Allocate an instance of `class` with `alloc_func(class, args...)`, sized from the
+    /// arguments of `new` like Hash.new and String.new do. This can raise for invalid arguments.
+    ObjectAllocSized { class: VALUE, alloc_func: *const u8, args: Vec<InsnId>, state: InsnId },
 
     /// Check if the value is truthy and "return" a C boolean. In reality, we will likely fuse this
     /// with IfTrue/IfFalse in the backend to generate jcc.
@@ -1456,7 +1460,8 @@ macro_rules! for_each_operand_impl {
             | Insn::ArrayMin { elements, state, .. }
             | Insn::ArrayHash { elements, state, .. }
             | Insn::NewHash { elements, state, .. }
-            | Insn::NewArray { elements, state, .. } => {
+            | Insn::NewArray { elements, state, .. }
+            | Insn::ObjectAllocSized { args: elements, state, .. } => {
                 $visit_many!(elements);
                 $visit_one!(*state);
             }
@@ -1534,7 +1539,7 @@ macro_rules! for_each_operand_impl {
             | Insn::Defined { v: val, state, .. }
             | Insn::StringIntern { val, state }
             | Insn::StringCopy { val, state, .. }
-            | Insn::ObjectAlloc { val, state }
+            | Insn::ObjectAlloc { val, state, .. }
             | Insn::GuardType { val, state, .. }
             | Insn::GuardBitEquals { val, state, .. }
             | Insn::GuardAnyBitSet { val, state, .. }
@@ -1903,6 +1908,7 @@ impl Insn {
             Insn::HashDup { .. } => allocates,
             Insn::ObjectAlloc { .. } => effects::Any,
             Insn::ObjectAllocClass { .. } => allocates,
+            Insn::ObjectAllocSized { .. } => effects::Any,
             Insn::Test { .. } => effects::Empty,
             Insn::IsMethodCfunc { .. } => effects::Any,
             Insn::IsBitEqual { .. } => effects::Empty,
@@ -2271,6 +2277,14 @@ impl<'a> std::fmt::Display for InsnPrinter<'a> {
             &Insn::ObjectAllocClass { class, .. } => {
                 let class_name = get_class_name(class);
                 write!(f, "ObjectAllocClass {class_name}:{}", class.print(self.ptr_map))
+            }
+            Insn::ObjectAllocSized { class, args, .. } => {
+                let class_name = get_class_name(*class);
+                write!(f, "ObjectAllocSized {class_name}:{}", class.print(self.ptr_map))?;
+                for arg in args {
+                    write!(f, ", {arg}")?;
+                }
+                Ok(())
             }
             Insn::StringCopy { val, .. } => { write!(f, "StringCopy {val}") }
             Insn::StringConcat { strings, .. } => {
@@ -3923,6 +3937,7 @@ impl Function {
             Insn::NewRangeFixnum { .. } => types::RangeExact,
             Insn::ObjectAlloc { .. } => types::HeapBasicObject,
             Insn::ObjectAllocClass { class, .. } => Type::from_class(*class),
+            Insn::ObjectAllocSized { class, .. } => Type::from_class(*class),
             Insn::CCallWithFrame(insn) => insn.return_type,
             Insn::CCall { return_type, .. } => *return_type,
             Insn::CCallVariadic(insn) => insn.return_type,
@@ -4933,6 +4948,28 @@ impl Function {
         self.count_send(block, send, counter);
     }
 
+    /// Like the interpreter, allocate Hash and String sized from the keywords #initialize will get.
+    fn try_sized_object_alloc(&mut self, block: BlockId, val: InsnId, cd: *const rb_call_data, state: InsnId) -> Option<InsnId> {
+        let class = self.type_of(val).ruby_object()?;
+        let cme = unsafe { rb_zjit_vm_search_method(self.frame_state_iseq(state).into(), cd as *mut rb_call_data, class) };
+        let (alloc_func, kw_names) = sized_alloc_func(cme)?;
+
+        let ci = unsafe { (*cd).ci };
+        let kwarg = unsafe { rb_vm_ci_kwarg(ci) };
+        let kw_len = if kwarg.is_null() { 0 } else { unsafe { get_cikw_keyword_len(kwarg) as usize } };
+        let frame_state = self.frame_state(state);
+        let mut args = vec![];
+        for name in kw_names {
+            let idx = (0..kw_len).find(|&idx| unsafe { rb_sym2id(get_cikw_keywords_idx(kwarg, idx as i32)) } == name);
+            let arg = match idx {
+                Some(idx) => frame_state.stack_topn(kw_len - idx - 1).ok()?,
+                None => self.push_insn(block, Insn::Const { val: Const::Value(Qnil) }),
+            };
+            args.push(arg);
+        }
+        Some(self.push_insn(block, Insn::ObjectAllocSized { class, alloc_func, args, state }))
+    }
+
     pub fn try_inline_object_alloc(&mut self, block: BlockId, recv: InsnId, state: InsnId) -> Option<InsnId> {
         let recv_type = self.type_of(recv);
         if recv_type.is_subtype(types::Class) {
@@ -5729,15 +5766,20 @@ impl Function {
                         let class = self.type_of(val).ruby_object().unwrap();
                         let cd_owner = self.frame_state_iseq(state);
                         let cme = unsafe { rb_zjit_vm_search_method(cd_owner.into(), cd as *mut rb_call_data, class) };
-                        let is_expected_cfunc = unsafe { rb_zjit_cme_is_cfunc(cme, cfunc as *const c_void) };
+                        let mut is_expected_cfunc = unsafe { rb_zjit_cme_is_cfunc(cme, cfunc as *const c_void) };
+                        if !is_expected_cfunc && cfunc == rb_class_new_instance_pass_kw as *const u8 {
+                            // Hash.new and String.new are basic new, with an allocation sized by try_sized_object_alloc
+                            is_expected_cfunc = unsafe { rb_vm_ci_flag((*cd).ci) } & VM_CALL_KW_SPLAT == 0
+                                && sized_alloc_func(cme).is_some();
+                        }
                         let method = unsafe { rb_vm_ci_mid((*cd).ci) };
                         self.push_insn(block, Insn::PatchPoint { invariant: Invariant::MethodRedefined { klass: class, method, cme }, state });
                         let replacement = self.push_insn(block, Insn::Const { val: Const::CBool(is_expected_cfunc) });
                         self.insn_types[replacement] = self.infer_type(replacement);
                         self.make_equal_to(insn_id, replacement);
                     }
-                    &Insn::ObjectAlloc { val, state } => {
-                        if let Some(replacement) = self.try_inline_object_alloc(block, val, state) {
+                    &Insn::ObjectAlloc { val, cd, state } => {
+                        if let Some(replacement) = self.try_sized_object_alloc(block, val, cd, state).or_else(|| self.try_inline_object_alloc(block, val, state)) {
                             self.insn_types[replacement] = self.infer_type(replacement);
                             self.make_equal_to(insn_id, replacement);
                         } else {
@@ -8542,6 +8584,7 @@ impl Function {
             | Insn::InvokeBlockIseqDirect { ref args, .. }
             | Insn::InvokeBlockIfunc { ref args, .. }
             | Insn::NewArray { elements: ref args, .. }
+            | Insn::ObjectAllocSized { ref args, .. }
             | Insn::ArrayHash { elements: ref args, .. }
             | Insn::ArrayMin { elements: ref args, .. }
             | Insn::ArrayMax { elements: ref args, .. } => {
@@ -9278,6 +9321,24 @@ impl Display for FrameStatePrinter<'_> {
             write!(f, ", caller: {caller}")?;
         }
         write!(f, " }}")
+    }
+}
+
+/// The sizing allocator and the keywords it takes, when `new` is Hash.new or String.new.
+/// A missing keyword is passed as nil.
+fn sized_alloc_func(cme: *const rb_callable_method_entry_t) -> Option<(*const u8, Vec<ID>)> {
+    unsafe extern "C" {
+        fn rb_hash_s_new(argc: c_int, argv: *const VALUE, klass: VALUE) -> VALUE;
+        fn rb_str_s_new(argc: c_int, argv: *const VALUE, klass: VALUE) -> VALUE;
+        fn rb_hash_alloc_estimate_capa(klass: VALUE, capacity: VALUE) -> VALUE;
+        fn rb_str_alloc_estimate_capa(klass: VALUE, encoding: VALUE, capacity: VALUE) -> VALUE;
+    }
+    if unsafe { rb_zjit_cme_is_cfunc(cme, rb_hash_s_new as *const c_void) } {
+        Some((rb_hash_alloc_estimate_capa as *const u8, vec![ID!(capacity)]))
+    } else if unsafe { rb_zjit_cme_is_cfunc(cme, rb_str_s_new as *const c_void) } {
+        Some((rb_str_alloc_estimate_capa as *const u8, vec![ID!(encoding), ID!(capacity)]))
+    } else {
+        None
     }
 }
 
@@ -10339,7 +10400,7 @@ fn add_iseq_to_hir(
                     queue.push_back((state.locals.len(), state.stack_size(), target, target_idx));
 
                     // Move on to the fast path
-                    let insn_id = fun.push_insn(block, Insn::ObjectAlloc { val, state: exit_id });
+                    let insn_id = fun.push_insn(block, Insn::ObjectAlloc { val, cd, state: exit_id });
                     state.stack_setn(argc, insn_id);
                     state.stack_setn(argc + 1, insn_id);
                 }

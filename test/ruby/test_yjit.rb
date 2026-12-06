@@ -501,6 +501,18 @@ class TestYJIT < Test::Unit::TestCase
     RUBY
   end
 
+  def test_opt_new_hash_string_keywords
+    assert_compiles(<<~RUBY, insns: %i[opt_new], result: [{}, 1, "a", Encoding::UTF_8, Hash, TypeError])
+      def new_hash = Hash.new(capacity: 16)
+      def new_hash_ifnone = Hash.new(1, capacity: 16)[:x]
+      def new_str = String.new("a", encoding: Encoding::UTF_8, capacity: 64)
+      def new_hash_splat(kw) = Hash.new(**kw)
+      def new_str_bad_encoding = String.new(encoding: 1) rescue $!.class
+
+      [new_hash, new_hash_ifnone, new_str, new_str.encoding, new_hash_splat(capacity: 1).class, new_str_bad_encoding]
+    RUBY
+  end
+
   def test_opt_length_in_method
     assert_compiles(<<~RUBY, insns: %i[opt_length], result: 5)
       def foo(str)

@@ -2264,7 +2264,7 @@ rb_str_init(rb_execution_context_t *ec, VALUE str, VALUE orig, VALUE venc, VALUE
 }
 
 VALUE
-rb_str_alloc_enc_capa(VALUE klass, VALUE encoding, VALUE capacity)
+rb_str_alloc_estimate_capa(VALUE klass, VALUE encoding, VALUE capacity)
 {
     rb_len_t capa = 0;
     if (FIXNUM_P(capacity)) {
@@ -2313,7 +2313,7 @@ rb_str_s_new(int argc, VALUE *argv, VALUE klass)
         }
     }
 
-    VALUE str = rb_str_alloc_enc_capa(klass, venc, vcapa);
+    VALUE str = rb_str_alloc_estimate_capa(klass, venc, vcapa);
     str_init(str, orig, venc, vcapa);
     return str;
 }

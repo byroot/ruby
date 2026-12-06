@@ -4924,12 +4924,40 @@ fn gen_opt_new(
         Counter::guard_send_klass_megamorphic,
     ));
 
+    extern "C" {
+        fn rb_hash_s_new(argc: c_int, argv: *const VALUE, klass: VALUE) -> VALUE;
+        fn rb_str_s_new(argc: c_int, argv: *const VALUE, klass: VALUE) -> VALUE;
+        fn rb_hash_alloc_estimate_capa(klass: VALUE, capacity: VALUE) -> VALUE;
+        fn rb_str_alloc_estimate_capa(klass: VALUE, encoding: VALUE, capacity: VALUE) -> VALUE;
+    }
+
     // We now know that it's always comptime_recv_klass
-    if jit.assume_expected_cfunc(asm, comptime_recv_klass, mid, rb_class_new_instance_pass_kw as _) {
+    // Like the interpreter, Hash and String are sized from the keywords #initialize will get.
+    let kw_splat = unsafe { vm_ci_flag(ci) } & VM_CALL_KW_SPLAT != 0;
+    let alloc: Option<(*const u8, Vec<ID>)> = if jit.assume_expected_cfunc(asm, comptime_recv_klass, mid, rb_class_new_instance_pass_kw as _) {
+        Some((rb_obj_alloc as _, vec![]))
+    } else if !kw_splat && jit.assume_expected_cfunc(asm, comptime_recv_klass, mid, rb_hash_s_new as _) {
+        Some((rb_hash_alloc_estimate_capa as _, vec![ID!(capacity)]))
+    } else if !kw_splat && jit.assume_expected_cfunc(asm, comptime_recv_klass, mid, rb_str_s_new as _) {
+        Some((rb_str_alloc_estimate_capa as _, vec![ID!(encoding), ID!(capacity)]))
+    } else {
+        None
+    };
+
+    if let Some((alloc_func, kw_names)) = alloc {
         // Fast path
-        // call rb_class_alloc to actually allocate
+        // call the allocator to actually allocate
         jit_prepare_non_leaf_call(jit, asm);
-        let obj = asm.ccall(rb_obj_alloc as _, vec![comptime_recv.into()]);
+        let kw_arg = unsafe { vm_ci_kwarg(ci) };
+        let kw_len = if kw_arg.is_null() { 0 } else { unsafe { get_cikw_keyword_len(kw_arg) } };
+        let mut args = vec![comptime_recv.into()];
+        for name in kw_names {
+            let arg = (0..kw_len)
+                .find(|&idx| unsafe { rb_sym2id(get_cikw_keywords_idx(kw_arg, idx)) } == name)
+                .map_or(Qundef.into(), |idx| asm.stack_opnd(kw_len - idx - 1));
+            args.push(arg);
+        }
+        let obj = asm.ccall(alloc_func, args);
 
         // Get a reference to the stack location where we need to save the
         // return instance.

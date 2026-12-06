@@ -7706,10 +7706,23 @@ mod hir_opt_tests {
           PatchPoint StableConstantNames(0x1000, Hash)
           v13:ClassSubclass[Hash@0x1008] = Const Value(VALUE(0x1008))
           PatchPoint MethodRedefined(Hash@0x1008, new@0x1009, cme:0x1010)
-          PatchPoint MethodRedefined(#<Class:Hash>@0x1038, new@0x1009, cme:0x1010)
-          v52:BasicObject = CCallVariadic v13, :Hash.new@0x1040
+          v42:NilClass = Const Value(nil)
+          v43:HashExact = ObjectAllocSized Hash:VALUE(0x1008), v42
+          PatchPoint NoSingletonClass(Hash@0x1008)
+          PatchPoint MethodRedefined(Hash@0x1008, initialize@0x1038, cme:0x1040)
+          v47:Fixnum[0] = Const Value(0)
+          v48:Fixnum[0] = Const Value(0)
+          PushInlineFrame :initialize, v43 (0x1068), num_args=2
+          v61:BasicObjectExact[VALUE(0x1088)] = Const Value(VALUE(0x1088))
+          v71:CPtr = LoadSP
+          StoreField v71, :ifnone@0x1090, v61
+          StoreField v71, :capacity@0x1091, v47
+          StoreField v71, :<empty>@0x1092, v48
+          v76:BasicObject = InvokeBuiltin rb_hash_init, v43, v61, v47
+          PatchPoint NoEPEscape(initialize)
+          PopInlineFrame
           CheckInterrupts
-          Return v52
+          Return v43
         ");
         assert_snapshot!(inspect("test"), @"{}");
     }
@@ -7795,10 +7808,146 @@ mod hir_opt_tests {
           PatchPoint StableConstantNames(0x1000, String)
           v13:ClassSubclass[String@0x1008] = Const Value(VALUE(0x1008))
           PatchPoint MethodRedefined(String@0x1008, new@0x1009, cme:0x1010)
-          PatchPoint MethodRedefined(#<Class:String>@0x1038, new@0x1009, cme:0x1010)
-          v53:BasicObject = CCallVariadic v13, :String.new@0x1040
+          v42:NilClass = Const Value(nil)
+          v43:NilClass = Const Value(nil)
+          v44:StringExact = ObjectAllocSized String:VALUE(0x1008), v42, v43
+          PatchPoint NoSingletonClass(String@0x1008)
+          PatchPoint MethodRedefined(String@0x1008, initialize@0x1038, cme:0x1040)
+          v48:NilClass = Const Value(nil)
+          v49:Fixnum[0] = Const Value(0)
+          v50:Fixnum[1] = Const Value(1)
+          PushInlineFrame :initialize, v44 (0x1068), num_args=3
+          v64:BasicObjectExact[VALUE(0x1088)] = Const Value(VALUE(0x1088))
+          v117:BasicObjectExact[VALUE(0x1088)] = Const Value(VALUE(0x1088))
+          v92:CPtr = LoadSP
+          StoreField v92, :string@0x1090, v64
+          StoreField v92, :encoding@0x1091, v117
+          StoreField v92, :capacity@0x1092, v49
+          StoreField v92, :<empty>@0x1093, v50
+          v98:BasicObject = InvokeBuiltin rb_str_init, v44, v64, v117, v49
+          PatchPoint NoEPEscape(initialize)
+          PopInlineFrame
+          CheckInterrupts
+          Return v44
+        ");
+    }
+
+    #[test]
+    fn test_opt_new_hash_capacity() {
+        eval("
+            def test = Hash.new(capacity: 16)
+            test
+        ");
+        assert_snapshot!(hir_string("test"), @"
+        fn test@<compiled>:2:
+        bb1():
+          EntryPoint interpreter
+          v1:BasicObject = LoadSelf
+          Jump bb3(v1)
+        bb2():
+          EntryPoint JIT(0)
+          v4:BasicObject = LoadArg :self@0
+          Jump bb3(v4)
+        bb3(v6:BasicObject):
+          v10:NilClass = Const Value(nil)
+          PatchPoint StableConstantNames(0x1000, Hash)
+          v13:ClassSubclass[Hash@0x1008] = Const Value(VALUE(0x1008))
+          v15:Fixnum[16] = Const Value(16)
+          PatchPoint MethodRedefined(Hash@0x1008, new@0x1009, cme:0x1010)
+          v45:HashExact = ObjectAllocSized Hash:VALUE(0x1008), v15
+          PatchPoint NoSingletonClass(Hash@0x1008)
+          PatchPoint MethodRedefined(Hash@0x1008, initialize@0x1038, cme:0x1040)
+          v49:Fixnum[0] = Const Value(0)
+          PushInlineFrame :initialize, v45 (0x1068), num_args=2
+          v59:BasicObjectExact[VALUE(0x1088)] = Const Value(VALUE(0x1088))
+          v69:CPtr = LoadSP
+          StoreField v69, :ifnone@0x1090, v59
+          StoreField v69, :capacity@0x1091, v15
+          StoreField v69, :<empty>@0x1092, v49
+          v74:BasicObject = InvokeBuiltin rb_hash_init, v45, v59, v15
+          PatchPoint NoEPEscape(initialize)
+          PopInlineFrame
+          CheckInterrupts
+          Return v45
+        ");
+        assert_snapshot!(inspect("test"), @"{}");
+    }
+
+    #[test]
+    fn test_opt_new_string_encoding_capacity() {
+        eval("
+            def test = String.new('a', encoding: Encoding::UTF_8, capacity: 64)
+            test
+        ");
+        assert_snapshot!(hir_string("test"), @"
+        fn test@<compiled>:2:
+        bb1():
+          EntryPoint interpreter
+          v1:BasicObject = LoadSelf
+          Jump bb3(v1)
+        bb2():
+          EntryPoint JIT(0)
+          v4:BasicObject = LoadArg :self@0
+          Jump bb3(v4)
+        bb3(v6:BasicObject):
+          v10:NilClass = Const Value(nil)
+          PatchPoint StableConstantNames(0x1000, String)
+          v13:ClassSubclass[String@0x1008] = Const Value(VALUE(0x1008))
+          v15:StringExact[VALUE(0x1010)] = Const Value(VALUE(0x1010))
+          v16:StringExact = StringCopy v15
+          PatchPoint StableConstantNames(0x1018, Encoding::UTF_8)
+          v19:ObjectSubclass[VALUE(0x1020)] = Const Value(VALUE(0x1020))
+          v21:Fixnum[64] = Const Value(64)
+          PatchPoint MethodRedefined(String@0x1008, new@0x1028, cme:0x1030)
+          v53:StringExact = ObjectAllocSized String:VALUE(0x1008), v19, v21
+          PatchPoint NoSingletonClass(String@0x1008)
+          PatchPoint MethodRedefined(String@0x1008, initialize@0x1058, cme:0x1060)
+          v57:Fixnum[0] = Const Value(0)
+          PushInlineFrame :initialize, v53 (0x1088), num_args=4
+          v110:ObjectSubclass[VALUE(0x1020)] = Const Value(VALUE(0x1020))
+          v86:CPtr = LoadSP
+          StoreField v86, :string@0x10a8, v16
+          StoreField v86, :encoding@0x10a9, v110
+          StoreField v86, :capacity@0x10aa, v21
+          StoreField v86, :<empty>@0x10ab, v57
+          v92:BasicObject = InvokeBuiltin rb_str_init, v53, v16, v110, v21
+          PatchPoint NoEPEscape(initialize)
+          PopInlineFrame
           CheckInterrupts
           Return v53
+        ");
+        assert_snapshot!(inspect("test.encoding"), @"#<Encoding:UTF-8>");
+    }
+
+    #[test]
+    fn test_opt_new_hash_kw_splat() {
+        eval("
+            def test(kw) = Hash.new(**kw)
+            test({capacity: 16})
+        ");
+        assert_snapshot!(hir_string("test"), @"
+        fn test@<compiled>:2:
+        bb1():
+          EntryPoint interpreter
+          v1:BasicObject = LoadSelf
+          v2:CPtr = LoadSP
+          v3:BasicObject = LoadField v2, :kw@0x1000
+          Jump bb3(v1, v3)
+        bb2():
+          EntryPoint JIT(0)
+          v6:BasicObject = LoadArg :self@0
+          v7:BasicObject = LoadArg :kw@1
+          Jump bb3(v6, v7)
+        bb3(v9:BasicObject, v10:BasicObject):
+          v14:NilClass = Const Value(nil)
+          PatchPoint StableConstantNames(0x1008, Hash)
+          v17:ClassSubclass[Hash@0x1010] = Const Value(VALUE(0x1010))
+          PatchPoint NoEPEscape(test)
+          PatchPoint MethodRedefined(Hash@0x1010, new@0x1011, cme:0x1018)
+          v40:BasicObject = Send v17, :new, v10 # SendFallbackReason: Complex argument passing
+          PatchPoint NoEPEscape(test)
+          CheckInterrupts
+          Return v40
         ");
     }
 

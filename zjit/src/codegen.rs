@@ -694,8 +694,9 @@ fn gen_insn(cb: &mut CodeBlock, jit: &mut JITState, asm: &mut Assembler, functio
         }
         Insn::ArrayPop { array, state } => gen_array_pop(asm, opnd!(array), &function.frame_state(*state)),
         Insn::ArrayLength { array } => gen_array_length(asm, opnd!(array)),
-        Insn::ObjectAlloc { val, state } => gen_object_alloc(jit, asm, function, opnd!(val), &function.frame_state(*state)),
+        Insn::ObjectAlloc { val, state, .. } => gen_object_alloc(jit, asm, function, opnd!(val), &function.frame_state(*state)),
         &Insn::ObjectAllocClass { class, state } => gen_object_alloc_class(jit, asm, function, class, &function.frame_state(state)),
+        Insn::ObjectAllocSized { class, alloc_func, args, state } => gen_object_alloc_sized(jit, asm, function, *class, *alloc_func, opnds!(args), &function.frame_state(*state)),
         Insn::StringCopy { val, chilled, state } => gen_string_copy(jit, asm, function, *val, opnd!(val), *chilled, &function.frame_state(*state)),
         Insn::StringConcat { strings, state } => gen_string_concat(jit, asm, function, opnds!(strings), &function.frame_state(*state)),
         Insn::StringCoderange { string, cached } => gen_string_coderange(jit, asm, opnd!(string), opnd!(cached)),
@@ -2890,6 +2891,14 @@ fn gen_object_alloc(jit: &JITState, asm: &mut Assembler, function: &Function, va
     // Allocating an object from an unknown class is non-leaf; see doc for `ObjectAlloc`.
     gen_prepare_non_leaf_call(jit, asm, function, state);
     asm_ccall!(asm, rb_obj_alloc, val)
+}
+
+fn gen_object_alloc_sized(jit: &JITState, asm: &mut Assembler, function: &Function, class: VALUE, alloc_func: *const u8, args: Vec<lir::Opnd>, state: &FrameState) -> lir::Opnd {
+    // The arguments may make the allocator raise; see doc for `ObjectAllocSized`.
+    gen_prepare_non_leaf_call(jit, asm, function, state);
+    let mut ccall_args = vec![class.into()];
+    ccall_args.extend(args);
+    asm.ccall(alloc_func, ccall_args)
 }
 
 fn gen_object_alloc_class(jit: &mut JITState, asm: &mut Assembler, function: &Function, class: VALUE, state: &FrameState) -> lir::Opnd {
