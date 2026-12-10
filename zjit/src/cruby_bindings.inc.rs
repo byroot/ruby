@@ -675,11 +675,11 @@ pub struct iseq_insn_info {
 #[derive(Debug, Copy, Clone)]
 pub struct rb_iseq_constant_body_rb_iseq_parameters {
     pub flags: rb_iseq_constant_body_rb_iseq_parameters__bindgen_ty_1,
-    pub size: ::std::os::raw::c_uint,
-    pub lead_num: ::std::os::raw::c_int,
-    pub opt_num: ::std::os::raw::c_int,
-    pub post_num: ::std::os::raw::c_int,
-    pub block_start: ::std::os::raw::c_int,
+    pub size: u16,
+    pub lead_num: u16,
+    pub opt_num: u16,
+    pub post_num: u16,
+    pub block_start: u16,
     pub opt_table: *const VALUE,
     pub keyword: *const rb_iseq_constant_body_rb_iseq_parameters_rb_iseq_param_keyword,
 }
@@ -1272,10 +1272,10 @@ impl rb_iseq_constant_body_rb_iseq_parameters__bindgen_ty_1 {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct rb_iseq_constant_body_rb_iseq_parameters_rb_iseq_param_keyword {
-    pub num: ::std::os::raw::c_int,
-    pub required_num: ::std::os::raw::c_int,
-    pub bits_start: ::std::os::raw::c_int,
-    pub rest_start: ::std::os::raw::c_int,
+    pub num: u16,
+    pub required_num: u16,
+    pub bits_start: u16,
+    pub rest_start: u16,
     pub table: *const ID,
     pub default_values: *mut VALUE,
 }
@@ -2110,7 +2110,7 @@ pub type rb_iseq_callback = ::std::option::Option<
     unsafe extern "C" fn(arg1: *const rb_iseq_t, arg2: *mut ::std::os::raw::c_void),
 >;
 pub const ISEQ_BODY_OFFSET_PARAM: zjit_struct_offsets = 16;
-pub const ISEQ_BODY_OFFSET_OUTER_VARIABLES: zjit_struct_offsets = 200;
+pub const ISEQ_BODY_OFFSET_OUTER_VARIABLES: zjit_struct_offsets = 192;
 pub const RUBY_OFFSET_THREAD_RACTOR: zjit_struct_offsets = 24;
 pub type zjit_struct_offsets = u32;
 #[repr(C)]

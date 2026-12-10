@@ -12669,10 +12669,12 @@ check_param_size(VALUE sym, long val)
 }
 
 static int
-param_size_param(int *dst, VALUE param, VALUE sym)
+param_size_param(uint16_t *dst, VALUE param, VALUE sym)
 {
-    if (!int_param(dst, param, sym)) return FALSE;
-    check_param_size(sym, *dst);
+    int val;
+    if (!int_param(&val, param, sym)) return FALSE;
+    check_param_size(sym, val);
+    *dst = val;
     return TRUE;
 }
 
@@ -12685,7 +12687,7 @@ iseq_build_kw(rb_iseq_t *iseq, VALUE params, VALUE keywords)
     VALUE key, sym, default_val;
     VALUE *dvs;
     ID *ids;
-    int bits_start = 0;
+    uint16_t bits_start = 0;
 
 #define SYM(s) ID2SYM(rb_intern_const(#s))
     check_param_size(SYM(keyword), len);
@@ -12973,7 +12975,7 @@ typedef uint32_t ibf_offset_t;
 
 #define IBF_MAJOR_VERSION ISEQ_MAJOR_VERSION
 #ifdef RUBY_DEVEL
-#define IBF_DEVEL_VERSION 26
+#define IBF_DEVEL_VERSION 27
 #define IBF_MINOR_VERSION (ISEQ_MINOR_VERSION * 10000 + IBF_DEVEL_VERSION)
 #else
 #define IBF_MINOR_VERSION ISEQ_MINOR_VERSION

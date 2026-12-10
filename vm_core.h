@@ -545,12 +545,12 @@ struct rb_iseq_constant_body {
             unsigned int accepts_no_block: 1;
         } flags;
 
-        unsigned int size;
+        uint16_t size;
 
-        int lead_num;
-        int opt_num;
-        int post_num;
-        int block_start;
+        uint16_t lead_num;
+        uint16_t opt_num;
+        uint16_t post_num;
+        uint16_t block_start;
 
         const VALUE *opt_table; /* (opt_num + 1) entries. */
         /* opt_num and opt_table:
@@ -568,10 +568,10 @@ struct rb_iseq_constant_body {
          */
 
         const struct rb_iseq_param_keyword {
-            int num;
-            int required_num;
-            int bits_start;
-            int rest_start;
+            uint16_t num;
+            uint16_t required_num;
+            uint16_t bits_start;
+            uint16_t rest_start;
             const ID *table;
             VALUE *default_values;
         } *keyword;

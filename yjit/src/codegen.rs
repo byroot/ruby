@@ -8472,8 +8472,8 @@ fn gen_iseq_kw_call_checks(
     // This struct represents the metadata about the callee-specified
     // keyword parameters.
     let keyword = unsafe { get_iseq_body_param_keyword(iseq) };
-    let keyword_num: usize = unsafe { (*keyword).num }.try_into().unwrap();
-    let keyword_required_num: usize = unsafe { (*keyword).required_num }.try_into().unwrap();
+    let keyword_num = usize::from(unsafe { (*keyword).num });
+    let keyword_required_num = usize::from(unsafe { (*keyword).required_num });
 
     let mut required_kwargs_filled = 0;
 
@@ -8569,9 +8569,9 @@ fn gen_iseq_kw_call(
     // This is the list of keyword arguments that the callee specified
     // in its initial declaration.
     let callee_kwargs = unsafe { (*keyword).table };
-    let callee_kw_count_i32: i32 = unsafe { (*keyword).num };
-    let callee_kw_count: usize = callee_kw_count_i32.try_into().unwrap();
-    let keyword_required_num: usize = unsafe { (*keyword).required_num }.try_into().unwrap();
+    let callee_kw_count_u16 = unsafe { (*keyword).num };
+    let callee_kw_count = usize::from(callee_kw_count_u16);
+    let keyword_required_num = usize::from(unsafe { (*keyword).required_num });
 
     // Here we're going to build up a list of the IDs that correspond to
     // the caller-specified keyword arguments. If they're not in the
@@ -8660,7 +8660,7 @@ fn gen_iseq_kw_call(
 
         // The kwrest parameter sits after `unspecified_bits` if the callee specifies any
         // keywords.
-        let stack_kwrest_idx = kwargs_stack_base - callee_kw_count_i32 - i32::from(callee_kw_count > 0);
+        let stack_kwrest_idx = kwargs_stack_base - i32::from(callee_kw_count_u16) - i32::from(callee_kw_count > 0);
         let stack_kwrest = asm.stack_opnd(stack_kwrest_idx);
         // If `stack_kwrest` already has another argument there, we need to stow it elsewhere
         // first before putting kwrest there. Use `rest_collected_idx` because that value went

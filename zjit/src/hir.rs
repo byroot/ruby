@@ -2912,12 +2912,12 @@ fn can_direct_send(iseq: *const rb_iseq_t, caller_args: &CallerArguments, has_bl
         return Ok(());
     }
 
-    let lead_num = params.lead_num;
-    let opt_num = params.opt_num;
-    let post_num = params.post_num;
+    let lead_num = usize::from(params.lead_num);
+    let opt_num = usize::from(params.opt_num);
+    let post_num = usize::from(params.post_num);
     let keyword = params.keyword;
-    let kw_req_num = if keyword.is_null() { 0 } else { unsafe { (*keyword).required_num } };
-    let kw_total_num = if keyword.is_null() { 0 } else { unsafe { (*keyword).num } };
+    let kw_req_num = if keyword.is_null() { 0 } else { usize::from(unsafe { (*keyword).required_num }) };
+    let kw_total_num = if keyword.is_null() { 0 } else { usize::from(unsafe { (*keyword).num }) };
     let caller_kw_count = caller_args.kwarg_count;
     let has_rest = 0 != params.flags.has_rest();
     let caller_positional = match caller_args.original.len().checked_sub(caller_kw_count) {
@@ -2938,17 +2938,11 @@ fn can_direct_send(iseq: *const rb_iseq_t, caller_args: &CallerArguments, has_bl
     // positional hash before the argument count check.
     let keywords_as_positional_hash = caller_kw_count != 0 && keyword.is_null();
     let effective_positional = caller_positional + usize::from(keywords_as_positional_hash);
-    let caller_positional_i32 = match c_int::try_from(effective_positional) {
-        Ok(argc) => argc,
-        Err(_) => {
-            return Err(SendDirectFailure::new(ArgcParamMismatch));
-        }
-    };
     let min_positional = lead_num + post_num;
     let positional_ok = if has_rest {
-        (min_positional..).contains(&caller_positional_i32)
+        (min_positional..).contains(&effective_positional)
     } else {
-        (min_positional..=min_positional + opt_num).contains(&caller_positional_i32)
+        (min_positional..=min_positional + opt_num).contains(&effective_positional)
     };
     if !positional_ok {
         return Err(SendDirectFailure::new(ArgcParamMismatch));
@@ -2969,11 +2963,7 @@ fn can_direct_send(iseq: *const rb_iseq_t, caller_args: &CallerArguments, has_bl
     // After keyword-to-positional-hash, SendDirect receives no keyword slots;
     // the caller keywords are represented by one extra positional Hash.
     let effective_keyword_count = if keywords_as_positional_hash { 0 } else { caller_kw_count };
-    let keyword_ok = c_int::try_from(effective_keyword_count)
-        .as_ref()
-        .map(|argc| (kw_req_num..=kw_total_num).contains(argc))
-        .unwrap_or(false);
-    if !keyword_ok {
+    if !(kw_req_num..=kw_total_num).contains(&effective_keyword_count) {
         return Err(SendDirectFailure::new(ArgcParamMismatch));
     }
 
@@ -2981,11 +2971,11 @@ fn can_direct_send(iseq: *const rb_iseq_t, caller_args: &CallerArguments, has_bl
     // send_argc = packed positional args + callee's total keywords (all kw slots are filled).
     // With *rest, SendDirect receives one rest-array slot instead of each rest
     // element, so cap positional argc at required/post + filled opts + rest slot.
-    let passed_opt_num = (caller_positional_i32 - min_positional).min(opt_num) as usize;
+    let passed_opt_num = (effective_positional - min_positional).min(opt_num);
     // Without *rest, use the converted positional count so the synthesized
     // keyword Hash is included in the SendDirect argument count.
-    let send_positional_argc = if has_rest { min_positional as usize + passed_opt_num + 1 } else { effective_positional };
-    let send_argc = send_positional_argc + kw_total_num as usize;
+    let send_positional_argc = if has_rest { min_positional + passed_opt_num + 1 } else { effective_positional };
+    let send_argc = send_positional_argc + kw_total_num;
 
     // IseqCall stores the JIT entry index and argc as u16.
     if u16::try_from(send_argc).is_err() {
@@ -4077,7 +4067,7 @@ impl Function {
 
         self.param_types.push(types::BasicObject); // self
         for local_idx in 0..param_size {
-            let param_type = if Some(local_idx as i32) == rest_param_idx {
+            let param_type = if Some(local_idx) == rest_param_idx {
                 types::ArrayExact // Rest parameters are always ArrayExact
             } else {
                 types::BasicObject
@@ -11752,7 +11742,7 @@ fn compile_entry_state(fun: &mut Function) -> (InsnId, FrameState) {
             let ep_offset = local_idx_to_ep_offset(iseq, local_idx);
             let ep_offset_u32 = u32::try_from(ep_offset)
                 .unwrap_or_else(|_| panic!("Could not convert ep_offset {ep_offset} to u32"));
-            let return_type = if Some(local_idx as i32) == rest_param_idx {
+            let return_type = if Some(local_idx) == rest_param_idx {
                 types::ArrayExact
             } else {
                 types::BasicObject
@@ -11793,8 +11783,8 @@ fn compile_jit_entry_state(fun: &mut Function, jit_entry_block: BlockId, jit_ent
     let iseq = fun.iseq;
     let params = unsafe { iseq.params() };
     let param_size = params.size.to_usize();
-    let opt_num: usize = params.opt_num.try_into().expect("iseq param opt_num >= 0");
-    let lead_num: usize = params.lead_num.try_into().expect("iseq param lead_num >= 0");
+    let opt_num = usize::from(params.opt_num);
+    let lead_num = usize::from(params.lead_num);
     let passed_opt_num = jit_entry_idx;
     // We don't need to check iseq_ep_starts_escaped() because we
     // don't compile JIT entries for ISEQ_TYPE_MAIN/ISEQ_TYPE_EVAL.

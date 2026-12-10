@@ -4094,12 +4094,12 @@ c_callable! {
                     //   gap_end   = lead_num + opt_num     = 3
                     //   We move locals[gap_start..argc] to locals[gap_end..], then
                     //   nil-fill locals[gap_start..gap_end].
-                    let opt_num: usize = params.opt_num.try_into().expect("ISEQ opt_num should be non-negative");
+                    let opt_num = usize::from(params.opt_num);
                     let opts_filled = num_opts_filled.to_usize();
                     let opts_unfilled = opt_num.saturating_sub(opts_filled);
                     if opts_unfilled > 0 {
                         let argc = argc.to_usize();
-                        let lead_num: usize = params.lead_num.try_into().expect("ISEQ lead_num should be non-negative");
+                        let lead_num = usize::from(params.lead_num);
                         let param_locals = &mut locals[..params_size];
                         // Gap of unspecified optional parameters
                         let gap_start = lead_num + opts_filled;
@@ -4256,8 +4256,7 @@ fn gen_function_stub(cb: &mut CodeBlock, iseq_call: IseqCallRef) -> Result<CodeP
     // TODO: Unify the argument order to avoid having to manually keep in sync
     let params = unsafe { iseq_call.iseq.get().params() };
     let block_spill = (params.flags.has_block() != 0).then(|| {
-        let block_local_idx: usize = params.block_start.try_into()
-            .expect("ISEQ block_start should be non-negative");
+        let block_local_idx = usize::from(params.block_start);
         (argc + 1, block_local_idx) // +1 for self
     });
 

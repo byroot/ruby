@@ -353,7 +353,7 @@ pub fn iseq_supports_jit_entry(iseq: IseqPtr) -> bool {
 }
 
 /// Index of the local variable that has a rest parameter if any
-pub fn iseq_rest_param_idx(params: &IseqParameters) -> Option<i32> {
+pub fn iseq_rest_param_idx(params: &IseqParameters) -> Option<usize> {
     if params.flags.has_rest() != 0 {
         Some(params.rest_start())
     } else {
@@ -850,13 +850,13 @@ impl IseqAccess for IseqPtr {
 
 impl IseqParameters {
     /// `rb_iseq_param_rest_start(const struct rb_iseq_constant_body *body)`.
-    pub fn rest_start(&self) -> i32 {
-        self.lead_num + self.opt_num
+    pub fn rest_start(&self) -> usize {
+        usize::from(self.lead_num) + usize::from(self.opt_num)
     }
 
     /// `rb_iseq_param_post_start(const struct rb_iseq_constant_body *body)`.
-    pub fn post_start(&self) -> i32 {
-        self.rest_start() + self.flags.has_rest() as i32
+    pub fn post_start(&self) -> usize {
+        self.rest_start() + usize::from(self.flags.has_rest() != 0)
     }
 
     /// The `opt_table` is a mapping where `opt_table[number_of_optional_parameters_filled]`
@@ -865,7 +865,7 @@ impl IseqParameters {
     /// when the table is stored as `NULL` and implicit.
     /// The table stores the indexes as raw VALUE integers; they are not tagged as fixnum.
     pub fn opt_table_slice(&self) -> &[VALUE] {
-        let opt_num: usize = self.opt_num.try_into().expect("ISeq opt_num should always >=0");
+        let opt_num = usize::from(self.opt_num);
         if opt_num > 0 {
             // The table has size=opt_num+1 because opt_table[opt_num] is valid (all optionals filled)
             unsafe { std::slice::from_raw_parts(self.opt_table, opt_num + 1) }

@@ -498,10 +498,10 @@ pub type rb_builtin_attr = u32;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct rb_iseq_constant_body_rb_iseq_parameters_rb_iseq_param_keyword {
-    pub num: ::std::os::raw::c_int,
-    pub required_num: ::std::os::raw::c_int,
-    pub bits_start: ::std::os::raw::c_int,
-    pub rest_start: ::std::os::raw::c_int,
+    pub num: u16,
+    pub required_num: u16,
+    pub bits_start: u16,
+    pub rest_start: u16,
     pub table: *const ID,
     pub default_values: *mut VALUE,
 }
