@@ -777,6 +777,27 @@ describe "A block" do
   end
 end
 
+ruby_version_is "4.1" do
+  # https://bugs.ruby-lang.org/issues/22667
+  describe "A block with many parameters" do
+    before :each do
+      @params = -> n { Array.new(n) { |i| "a#{i}" }.join(", ") }
+    end
+
+    it "accepts up to 65535 parameters" do
+      block = eval "proc { |#{@params.(65535)}| [a0, a65534] }"
+      block.call(*Array.new(65535) { |i| i }).should == [0, 65534]
+      block.arity.should == 65535
+    end
+
+    it "raises a SyntaxError with more than 65535 parameters" do
+      -> {
+        eval "proc { |#{@params.(65536)}| }"
+      }.should.raise(SyntaxError)
+    end
+  end
+end
+
 describe "Block-local variables" do
   it "are introduced with a semi-colon in the parameter list" do
     [1].map {|one; bl| bl }.should == [nil]
