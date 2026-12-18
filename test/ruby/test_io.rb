@@ -1556,6 +1556,80 @@ class TestIO < Test::Unit::TestCase
     assert_equal("1:yes\n", result)
   end
 
+  def with_timeout_src
+    mkcdtmpdir {
+      content = "abc" * 1_000_000
+      File.binwrite("src", content)
+      yield "src", content
+    }
+  end
+
+  def test_copy_stream_timeout_file_to_pipe
+    with_timeout_src {|src, content|
+      with_pipe {|r, w|
+        error = assert_raise(IO::TimeoutError) { IO.copy_stream(src, w, timeout: 0.1) }
+        assert_operator(error.bytes_copied, :>, 0)
+        assert_operator(error.bytes_copied, :<, content.bytesize)
+      }
+    }
+  end
+
+  def test_copy_stream_timeout_file_to_socket
+    with_timeout_src {|src, content|
+      with_socketpair {|s1, s2|
+        error = assert_raise(IO::TimeoutError) { IO.copy_stream(src, s1, timeout: 0.1) }
+        assert_operator(error.bytes_copied, :>, 0)
+        assert_operator(error.bytes_copied, :<, content.bytesize)
+      }
+    }
+  end if defined? UNIXSocket
+
+  def test_copy_stream_timeout_pipe_to_file
+    mkcdtmpdir {
+      with_pipe {|r, w|
+        w.write("abc")
+        error = assert_raise(IO::TimeoutError) { IO.copy_stream(r, "dst", timeout: 0.1) }
+        assert_equal(3, error.bytes_copied)
+        assert_equal("abc", File.read("dst"))
+      }
+    }
+  end
+
+  def test_copy_stream_timeout_pipe_to_strio
+    with_pipe {|r, w|
+      w.write("abc")
+      dst = StringIO.new
+      error = assert_raise(IO::TimeoutError) { IO.copy_stream(r, dst, timeout: 0.1) }
+      assert_equal(3, error.bytes_copied)
+      assert_equal("abc", dst.string)
+    }
+  end
+
+  def test_copy_stream_timeout_not_reached
+    with_timeout_src {|src, content|
+      with_pipe {|r, w|
+        reader = Thread.new { r.read }
+        assert_equal(content.bytesize, IO.copy_stream(src, w, timeout: 10))
+        w.close
+        assert_equal(content, reader.value)
+      }
+    }
+  end
+
+  def test_copy_stream_timeout_nil
+    with_srccontent("foobar") {|src, content|
+      assert_equal(content.bytesize, IO.copy_stream(src, "dst", timeout: nil))
+    }
+  end
+
+  def test_copy_stream_timeout_invalid
+    with_pipe {|r, w|
+      assert_raise(ArgumentError) { IO.copy_stream(r, w, timeout: -1) }
+      assert_raise(TypeError) { IO.copy_stream(r, w, timeout: "1") }
+      assert_raise(ArgumentError) { IO.copy_stream(r, w, unknown: 1) }
+    }
+  end
+
   def ruby(*args)
     args = ['-e', '$>.write($<.read)'] if args.empty?
     ruby = EnvUtil.rubybin

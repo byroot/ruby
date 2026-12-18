@@ -157,6 +157,13 @@ Note: We're only listing outstanding class updates.
       binary representation of a non-negative integer (its population count).
       [[Feature #20163]]
 
+* IO
+
+    * `IO.copy_stream` accepts a `timeout:` keyword. When the copy doesn't
+      complete in time, `IO::TimeoutError` is raised, and
+      `IO::TimeoutError#bytes_copied` returns how much was copied.
+      [[Feature #18228]]
+
 * IO::Buffer
 
     * `read`, `write`, `pread`, and `pwrite` now perform one IO operation using
@@ -1046,6 +1053,7 @@ A lot of work has gone into making Ractors more stable, performant, and usable. 
 [Feature #17548]: https://bugs.ruby-lang.org/issues/17548
 [Feature #17593]: https://bugs.ruby-lang.org/issues/17593
 [Feature #17944]: https://bugs.ruby-lang.org/issues/17944
+[Feature #18228]: https://bugs.ruby-lang.org/issues/18228
 [Feature #18439]: https://bugs.ruby-lang.org/issues/18439
 [Feature #18915]: https://bugs.ruby-lang.org/issues/18915
 [Feature #19107]: https://bugs.ruby-lang.org/issues/19107

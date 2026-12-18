@@ -110,6 +110,7 @@
 #include "ccan/list/list.h"
 #include "dln.h"
 #include "encindex.h"
+#include "hrtime.h"
 #include "id.h"
 #include "internal.h"
 #include "internal/class.h"
@@ -12859,7 +12860,10 @@ struct copy_stream_struct {
     rb_io_t *dst_fptr;
     unsigned close_src : 1;
     unsigned close_dst : 1;
+    unsigned has_deadline : 1;
+    unsigned timed_out : 1;
     int error_no;
+    rb_hrtime_t deadline;
     rb_off_t total;
     const char *syserr;
     const char *notimp;
@@ -12908,6 +12912,7 @@ struct fiber_scheduler_wait_for_arguments {
 
     rb_io_t *fptr;
     short events;
+    struct timeval *timeout;
 
     VALUE result;
 };
@@ -12917,7 +12922,7 @@ fiber_scheduler_wait_for(void * _arguments)
 {
     struct fiber_scheduler_wait_for_arguments *arguments = (struct fiber_scheduler_wait_for_arguments *)_arguments;
 
-    arguments->result = rb_fiber_scheduler_io_wait(arguments->scheduler, arguments->fptr->self, INT2NUM(arguments->events), RUBY_IO_TIMEOUT_DEFAULT);
+    arguments->result = rb_fiber_scheduler_io_wait(arguments->scheduler, arguments->fptr->self, INT2NUM(arguments->events), arguments->timeout ? rb_fiber_scheduler_make_timeout(arguments->timeout) : RUBY_IO_TIMEOUT_DEFAULT);
 
     return NULL;
 }
@@ -12931,7 +12936,7 @@ nogvl_wait_for(VALUE th, rb_io_t *fptr, short events, struct timeval *timeout)
 {
     VALUE scheduler = rb_fiber_scheduler_current_for_thread(th);
     if (scheduler != Qnil) {
-        struct fiber_scheduler_wait_for_arguments args = {.scheduler = scheduler, .fptr = fptr, .events = events};
+        struct fiber_scheduler_wait_for_arguments args = {.scheduler = scheduler, .fptr = fptr, .events = events, .timeout = timeout};
         rb_thread_call_with_gvl(fiber_scheduler_wait_for, &args);
         return RTEST(args.result);
     }
@@ -12959,7 +12964,7 @@ nogvl_wait_for(VALUE th, rb_io_t *fptr, short events, struct timeval *timeout)
 {
     VALUE scheduler = rb_fiber_scheduler_current_for_thread(th);
     if (scheduler != Qnil) {
-        struct fiber_scheduler_wait_for_arguments args = {.scheduler = scheduler, .fptr = fptr, .events = events};
+        struct fiber_scheduler_wait_for_arguments args = {.scheduler = scheduler, .fptr = fptr, .events = events, .timeout = timeout};
         rb_thread_call_with_gvl(fiber_scheduler_wait_for, &args);
         return RTEST(args.result);
     }
@@ -12995,20 +13000,38 @@ nogvl_wait_for(VALUE th, rb_io_t *fptr, short events, struct timeval *timeout)
 }
 #endif /* !USE_POLL */
 
+static struct timeval *
+copy_stream_remaining_time(struct copy_stream_struct *stp, struct timeval *tv)
+{
+    if (!stp->has_deadline) return NULL;
+
+    rb_hrtime_t now = rb_hrtime_now();
+    rb_hrtime_t rel = now < stp->deadline ? stp->deadline - now : 0;
+    return rb_hrtime2timeval(tv, &rel);
+}
+
 static int
 maygvl_copy_stream_wait_read(int has_gvl, struct copy_stream_struct *stp)
 {
     int ret;
 
     do {
+        struct timeval tv;
+        struct timeval *timeout = copy_stream_remaining_time(stp, &tv);
         if (has_gvl) {
-            ret = RB_NUM2INT(rb_io_wait(stp->src, RB_INT2NUM(RUBY_IO_READABLE), Qnil));
+            VALUE result = rb_io_wait(stp->src, RB_INT2NUM(RUBY_IO_READABLE),
+                                      timeout ? rb_fiber_scheduler_make_timeout(timeout) : Qnil);
+            ret = RTEST(result) ? RB_NUM2INT(result) : 0;
         }
         else {
-            ret = nogvl_wait_for(stp->th, stp->src_fptr, RB_WAITFD_IN, NULL);
+            ret = nogvl_wait_for(stp->th, stp->src_fptr, RB_WAITFD_IN, timeout);
         }
     } while (ret < 0 && maygvl_copy_stream_continue_p(has_gvl, stp));
 
+    if (ret == 0) {
+        stp->timed_out = 1;
+        return -1;
+    }
     if (ret < 0) {
         stp->syserr = IOWAIT_SYSCALL;
         stp->error_no = errno;
@@ -13023,9 +13046,14 @@ nogvl_copy_stream_wait_write(struct copy_stream_struct *stp)
     int ret;
 
     do {
-        ret = nogvl_wait_for(stp->th, stp->dst_fptr, RB_WAITFD_OUT, NULL);
+        struct timeval tv;
+        ret = nogvl_wait_for(stp->th, stp->dst_fptr, RB_WAITFD_OUT, copy_stream_remaining_time(stp, &tv));
     } while (ret < 0 && maygvl_copy_stream_continue_p(0, stp));
 
+    if (ret == 0) {
+        stp->timed_out = 1;
+        return -1;
+    }
     if (ret < 0) {
         stp->syserr = IOWAIT_SYSCALL;
         stp->error_no = errno;
@@ -13385,6 +13413,11 @@ maygvl_copy_stream_read(int has_gvl, struct copy_stream_struct *stp, char *buf, 
     ssize_t ss;
   retry_read:
     if (offset < (rb_off_t)0) {
+        /* rb_io_read_memory waits on EAGAIN by itself, without our deadline */
+        if (has_gvl && stp->has_deadline) {
+            int ret = maygvl_copy_stream_wait_read(has_gvl, stp);
+            if (ret < 0) return ret;
+        }
         ss = maygvl_read(has_gvl, stp->src_fptr, buf, len);
     }
     else {
@@ -13771,6 +13804,11 @@ copy_stream_finalize(VALUE arg)
     if (stp->close_dst) {
         rb_io_close_m(stp->dst);
     }
+    if (stp->timed_out) {
+        VALUE exc = rb_exc_new_cstr(rb_eIOTimeoutError, "Timed out copying stream");
+        rb_iv_set(exc, "@bytes_copied", OFFT2NUM(stp->total));
+        rb_exc_raise(exc);
+    }
     if (stp->syserr) {
         rb_syserr_fail(stp->error_no, stp->syserr);
     }
@@ -13782,7 +13820,7 @@ copy_stream_finalize(VALUE arg)
 
 /*
  *  call-seq:
- *    IO.copy_stream(src, dst, src_length = nil, src_offset = 0) -> integer
+ *    IO.copy_stream(src, dst, src_length = nil, src_offset = 0, timeout: nil) -> integer
  *
  *  Copies from the given +src+ to the given +dst+,
  *  returning the number of bytes copied.
@@ -13830,16 +13868,48 @@ copy_stream_finalize(VALUE arg)
  *    IO.copy_stream('t.txt', 't.tmp', 11, 11) # => 11
  *    IO.read('t.tmp')                         # => "Second line"
  *
+ *  With keyword argument +timeout+, the whole copy must complete
+ *  within that many seconds, otherwise IO::TimeoutError is raised.
+ *  The number of bytes copied before the timeout is available
+ *  through IO::TimeoutError#bytes_copied:
+ *
+ *    begin
+ *      IO.copy_stream(file, socket, timeout: 30)
+ *    rescue IO::TimeoutError => error
+ *      error.bytes_copied # => 1048576
+ *    end
+ *
+ *  The timeout only applies while waiting for +src+ or +dst+ to be
+ *  ready, so it relies on them being non-blocking, as sockets and
+ *  pipes are by default. It doesn't apply to objects that aren't IOs,
+ *  such as StringIO.
+ *
  */
 static VALUE
 rb_io_s_copy_stream(int argc, VALUE *argv, VALUE io)
 {
-    VALUE src, dst, length, src_offset;
+    VALUE src, dst, length, src_offset, opts;
     struct copy_stream_struct st;
 
     MEMZERO(&st, struct copy_stream_struct, 1);
 
-    rb_scan_args(argc, argv, "22", &src, &dst, &length, &src_offset);
+    rb_scan_args(argc, argv, "22:", &src, &dst, &length, &src_offset, &opts);
+
+    if (!NIL_P(opts)) {
+        static ID keyword_ids[1];
+        VALUE timeout;
+
+        if (!keyword_ids[0]) {
+            CONST_ID(keyword_ids[0], "timeout");
+        }
+        rb_get_kwargs(opts, keyword_ids, 0, 1, &timeout);
+
+        if (!UNDEF_P(timeout) && !NIL_P(timeout)) {
+            struct timeval tv = rb_time_interval(timeout);
+            st.deadline = rb_hrtime_add(rb_hrtime_now(), rb_timeval2hrtime(&tv));
+            st.has_deadline = 1;
+        }
+    }
 
     st.src = src;
     st.dst = dst;
@@ -16079,6 +16149,7 @@ Init_IO(void)
 
     /* Can be raised by IO operations when IO#timeout= is set. */
     rb_eIOTimeoutError = rb_define_class_under(rb_cIO, "TimeoutError", rb_eIOError);
+    rb_define_attr(rb_eIOTimeoutError, "bytes_copied", TRUE, FALSE);
 
     /* Readable event mask for IO#wait. */
     rb_define_const(rb_cIO, "READABLE", INT2NUM(RUBY_IO_READABLE));
