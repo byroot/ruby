@@ -1567,9 +1567,9 @@ class TestIO < Test::Unit::TestCase
   def test_copy_stream_timeout_file_to_pipe
     with_timeout_src {|src, content|
       with_pipe {|r, w|
-        error = assert_raise(IO::TimeoutError) { IO.copy_stream(src, w, timeout: 0.1) }
-        assert_operator(error.bytes_copied, :>, 0)
-        assert_operator(error.bytes_copied, :<, content.bytesize)
+        ret = IO.copy_stream(src, w, timeout: 0.1)
+        assert_operator(ret, :>, 0)
+        assert_operator(ret, :<, content.bytesize)
       }
     }
   end
@@ -1577,9 +1577,9 @@ class TestIO < Test::Unit::TestCase
   def test_copy_stream_timeout_file_to_socket
     with_timeout_src {|src, content|
       with_socketpair {|s1, s2|
-        error = assert_raise(IO::TimeoutError) { IO.copy_stream(src, s1, timeout: 0.1) }
-        assert_operator(error.bytes_copied, :>, 0)
-        assert_operator(error.bytes_copied, :<, content.bytesize)
+        ret = IO.copy_stream(src, s1, timeout: 0.1)
+        assert_operator(ret, :>, 0)
+        assert_operator(ret, :<, content.bytesize)
       }
     }
   end if defined? UNIXSocket
@@ -1588,8 +1588,7 @@ class TestIO < Test::Unit::TestCase
     mkcdtmpdir {
       with_pipe {|r, w|
         w.write("abc")
-        error = assert_raise(IO::TimeoutError) { IO.copy_stream(r, "dst", timeout: 0.1) }
-        assert_equal(3, error.bytes_copied)
+        assert_equal(3, IO.copy_stream(r, "dst", timeout: 0.1))
         assert_equal("abc", File.read("dst"))
       }
     }
@@ -1599,8 +1598,7 @@ class TestIO < Test::Unit::TestCase
     with_pipe {|r, w|
       w.write("abc")
       dst = StringIO.new
-      error = assert_raise(IO::TimeoutError) { IO.copy_stream(r, dst, timeout: 0.1) }
-      assert_equal(3, error.bytes_copied)
+      assert_equal(3, IO.copy_stream(r, dst, timeout: 0.1))
       assert_equal("abc", dst.string)
     }
   end

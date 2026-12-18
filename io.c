@@ -12861,7 +12861,6 @@ struct copy_stream_struct {
     unsigned close_src : 1;
     unsigned close_dst : 1;
     unsigned has_deadline : 1;
-    unsigned timed_out : 1;
     int error_no;
     rb_hrtime_t deadline;
     rb_off_t total;
@@ -13021,6 +13020,9 @@ maygvl_copy_stream_wait_read(int has_gvl, struct copy_stream_struct *stp)
         if (has_gvl) {
             VALUE result = rb_io_wait(stp->src, RB_INT2NUM(RUBY_IO_READABLE),
                                       timeout ? rb_fiber_scheduler_make_timeout(timeout) : Qnil);
+            if (!RTEST(result) && !timeout) {
+                rb_raise(rb_eIOTimeoutError, "Timed out waiting for IO to become readable!");
+            }
             ret = RTEST(result) ? RB_NUM2INT(result) : 0;
         }
         else {
@@ -13028,8 +13030,7 @@ maygvl_copy_stream_wait_read(int has_gvl, struct copy_stream_struct *stp)
         }
     } while (ret < 0 && maygvl_copy_stream_continue_p(has_gvl, stp));
 
-    if (ret == 0) {
-        stp->timed_out = 1;
+    if (ret == 0 && stp->has_deadline) {
         return -1;
     }
     if (ret < 0) {
@@ -13050,8 +13051,7 @@ nogvl_copy_stream_wait_write(struct copy_stream_struct *stp)
         ret = nogvl_wait_for(stp->th, stp->dst_fptr, RB_WAITFD_OUT, copy_stream_remaining_time(stp, &tv));
     } while (ret < 0 && maygvl_copy_stream_continue_p(0, stp));
 
-    if (ret == 0) {
-        stp->timed_out = 1;
+    if (ret == 0 && stp->has_deadline) {
         return -1;
     }
     if (ret < 0) {
@@ -13804,11 +13804,6 @@ copy_stream_finalize(VALUE arg)
     if (stp->close_dst) {
         rb_io_close_m(stp->dst);
     }
-    if (stp->timed_out) {
-        VALUE exc = rb_exc_new_cstr(rb_eIOTimeoutError, "Timed out copying stream");
-        rb_iv_set(exc, "@bytes_copied", OFFT2NUM(stp->total));
-        rb_exc_raise(exc);
-    }
     if (stp->syserr) {
         rb_syserr_fail(stp->error_no, stp->syserr);
     }
@@ -13868,16 +13863,13 @@ copy_stream_finalize(VALUE arg)
  *    IO.copy_stream('t.txt', 't.tmp', 11, 11) # => 11
  *    IO.read('t.tmp')                         # => "Second line"
  *
- *  With keyword argument +timeout+, the whole copy must complete
- *  within that many seconds, otherwise IO::TimeoutError is raised.
- *  The number of bytes copied before the timeout is available
- *  through IO::TimeoutError#bytes_copied:
+ *  With keyword argument +timeout+, the copy stops once that many
+ *  seconds have passed, and the number of bytes copied so far is
+ *  returned. Pass +src_length+ to tell a timeout apart from
+ *  reaching the end of +src+:
  *
- *    begin
- *      IO.copy_stream(file, socket, timeout: 30)
- *    rescue IO::TimeoutError => error
- *      error.bytes_copied # => 1048576
- *    end
+ *    copied = IO.copy_stream(file, socket, file.size, timeout: 30)
+ *    copied < file.size # => true if it timed out
  *
  *  The timeout only applies while waiting for +src+ or +dst+ to be
  *  ready, so it relies on them being non-blocking, as sockets and
@@ -16149,7 +16141,6 @@ Init_IO(void)
 
     /* Can be raised by IO operations when IO#timeout= is set. */
     rb_eIOTimeoutError = rb_define_class_under(rb_cIO, "TimeoutError", rb_eIOError);
-    rb_define_attr(rb_eIOTimeoutError, "bytes_copied", TRUE, FALSE);
 
     /* Readable event mask for IO#wait. */
     rb_define_const(rb_cIO, "READABLE", INT2NUM(RUBY_IO_READABLE));

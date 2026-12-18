@@ -160,8 +160,7 @@ Note: We're only listing outstanding class updates.
 * IO
 
     * `IO.copy_stream` accepts a `timeout:` keyword. When the copy doesn't
-      complete in time, `IO::TimeoutError` is raised, and
-      `IO::TimeoutError#bytes_copied` returns how much was copied.
+      complete in time, it stops and returns the number of bytes copied.
       [[Feature #18228]]
 
 * IO::Buffer
